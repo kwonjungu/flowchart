@@ -191,7 +191,6 @@
             animation: dropIn 0.3s ease;
             transition: all 0.3s ease;
             font-size: clamp(0.85rem, 2vw, 1rem);
-            touch-action: none;
         }
 
         .dropped-block:active {
@@ -351,7 +350,7 @@
 
         .add-structure-btn.btn-condition {
             border-color: #a8edea;
-            color: #a8edea;
+            color: #1c8c81;
         }
 
         .add-structure-btn:active {
@@ -412,6 +411,37 @@
             display: flex;
             align-items: center;
             justify-content: center;
+        }
+
+        .dropped-block .move-btn {
+            position: absolute;
+            top: 5px;
+            background: rgba(255, 255, 255, 0.9);
+            color: #667eea;
+            border: none;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14px;
+            transition: all 0.2s;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .dropped-block .move-btn.move-up { left: 5px; }
+        .dropped-block .move-btn.move-down { left: 40px; }
+
+        .dropped-block .move-btn:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+
+        .dropped-block .move-btn:active:not(:disabled) {
+            transform: scale(0.9);
         }
 
         .arrow {
@@ -735,7 +765,8 @@
         /* 작은 모바일 */
         @media (max-width: 480px) {
             .dropped-block .delete-btn,
-            .dropped-block .edit-btn {
+            .dropped-block .edit-btn,
+            .dropped-block .move-btn {
                 width: 28px;
                 height: 28px;
                 font-size: 16px;
@@ -743,6 +774,10 @@
 
             .dropped-block .edit-btn {
                 right: 35px;
+            }
+
+            .dropped-block .move-btn.move-down {
+                left: 35px;
             }
 
             .add-structure-buttons {
@@ -796,9 +831,9 @@
         <!-- 모바일 탭 네비게이션 -->
         <div class="mobile-tabs">
             <div class="tab-buttons">
-                <button class="tab-btn active" onclick="switchTab('blocks')">📦 블록</button>
-                <button class="tab-btn" onclick="switchTab('canvas')">🎨 편집</button>
-                <button class="tab-btn" onclick="switchTab('result')">🚀 실행</button>
+                <button class="tab-btn active" data-tab="blocks" onclick="switchTab('blocks')">📦 블록</button>
+                <button class="tab-btn" data-tab="canvas" onclick="switchTab('canvas')">🎨 편집</button>
+                <button class="tab-btn" data-tab="result" onclick="switchTab('result')">🚀 실행</button>
             </div>
         </div>
 
@@ -827,7 +862,7 @@
 
                     <div class="help-section">
                         <h3>💡 사용법</h3>
-                        <div class="help-item">블록을 편집 영역으로 드래그하세요</div>
+                        <div class="help-item">블록을 편집 영역으로 드래그하세요 (태블릿은 블록을 터치)</div>
                         <div class="help-item">블록을 <strong>더블클릭</strong>해서 편집</div>
                         <div class="help-item">반복/조건 안에 블록 추가 가능</div>
                         <div class="help-item">중첩 구조로 복잡한 알고리즘 구현</div>
@@ -941,6 +976,26 @@
         let isMobile = window.innerWidth <= 768;
         let touchStartX, touchStartY;
 
+        const MAX_OUTPUT_LINES = 500;
+        let outputLineCount = 0;
+
+        // HTML 특수문자 이스케이프 (따옴표·꺾쇠가 화면을 깨뜨리지 않도록)
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // 반복 횟수를 1~100 사이 정수로 보정
+        function clampLoopCount(raw) {
+            let n = parseInt(raw, 10);
+            if (isNaN(n)) n = 3;
+            return String(Math.min(100, Math.max(1, n)));
+        }
+
         // 모바일 감지 및 업데이트
         window.addEventListener('resize', () => {
             isMobile = window.innerWidth <= 768;
@@ -948,21 +1003,30 @@
         });
 
         function updateMobileView() {
+            const tabs = document.querySelectorAll('.content-tab');
             if (!isMobile) {
-                document.querySelectorAll('.content-tab').forEach(tab => {
+                tabs.forEach(tab => {
                     tab.style.display = 'block';
                     tab.classList.remove('active');
                 });
+            } else {
+                // 데스크톱에서 넘어온 인라인 스타일 제거 후 탭 하나만 표시
+                tabs.forEach(tab => tab.style.display = '');
+                if (!document.querySelector('.content-tab.active')) {
+                    switchTab('blocks');
+                }
             }
         }
 
         // 탭 전환 (모바일)
         function switchTab(tabName) {
-            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.tab === tabName);
+            });
             document.querySelectorAll('.content-tab').forEach(tab => tab.classList.remove('active'));
-            
-            event.target.classList.add('active');
-            document.getElementById(`tab-${tabName}`).classList.add('active');
+
+            const target = document.getElementById(`tab-${tabName}`);
+            if (target) target.classList.add('active');
         }
 
         // 터치 이벤트 처리
@@ -970,8 +1034,9 @@
             const touch = e.touches[0];
             touchStartX = touch.clientX;
             touchStartY = touch.clientY;
-            draggedType = e.target.dataset.type;
-            e.target.style.opacity = '0.5';
+            draggedType = e.currentTarget.dataset.type;
+            draggedIndex = null;
+            e.currentTarget.style.opacity = '0.5';
         }
 
         function handleTouchMove(e) {
@@ -979,12 +1044,11 @@
         }
 
         function handleTouchEnd(e) {
-            e.target.style.opacity = '1';
+            e.currentTarget.style.opacity = '1';
             if (draggedType) {
                 addBlock(draggedType);
                 if (isMobile) {
                     switchTab('canvas');
-                    document.querySelectorAll('.tab-btn')[1].classList.add('active');
                 }
             }
             draggedType = null;
@@ -1000,6 +1064,7 @@
 
             item.addEventListener('dragend', (e) => {
                 e.target.style.opacity = '1';
+                canvas.classList.remove('drag-over');
             });
         });
 
@@ -1028,14 +1093,17 @@
             draggedIndex = null;
         });
 
-        function addBlock(type) {
-            const block = {
+        function createBlock(type) {
+            return {
                 type: type,
                 content: getDefaultContent(type),
-                value: '',
+                value: type === 'loop' ? '3' : '',
                 nested: []
             };
-            blocks.push(block);
+        }
+
+        function addBlock(type) {
+            blocks.push(createBlock(type));
             renderCanvas();
         }
 
@@ -1075,18 +1143,18 @@
                 if (typeof item === 'string') {
                     html += `
                         <div class="nested-block-item">
-                            <button class="delete-btn" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
-                            ${item}
+                            <button class="delete-btn" aria-label="블록 삭제" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
+                            ${escapeHtml(item)}
                         </div>
                     `;
                 } else if (item.type === 'sequence') {
                     html += `
                         <div class="nested-structure-block nested-sequence">
                             <div class="nested-structure-header">
-                                <span>📝 ${item.content}</span>
+                                <span>📝 ${escapeHtml(item.content)}</span>
                                 <div>
-                                    <button class="edit-btn" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
-                                    <button class="delete-btn" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
+                                    <button class="edit-btn" aria-label="블록 편집" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
+                                    <button class="delete-btn" aria-label="블록 삭제" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
                                 </div>
                             </div>
                         </div>
@@ -1095,10 +1163,10 @@
                     html += `
                         <div class="nested-structure-block nested-loop">
                             <div class="nested-structure-header">
-                                <span>🔄 ${item.content} (${item.value || 3}회)</span>
+                                <span>🔄 ${escapeHtml(item.content)} (${item.value || 3}회)</span>
                                 <div>
-                                    <button class="edit-btn" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
-                                    <button class="delete-btn" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
+                                    <button class="edit-btn" aria-label="블록 편집" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
+                                    <button class="delete-btn" aria-label="블록 삭제" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
                                 </div>
                             </div>
                             <div class="nested-inner-blocks">
@@ -1115,14 +1183,14 @@
                     html += `
                         <div class="nested-structure-block nested-condition">
                             <div class="nested-structure-header">
-                                <span>❓ ${item.content}</span>
+                                <span>❓ ${escapeHtml(item.content)}</span>
                                 <div>
-                                    <button class="edit-btn" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
-                                    <button class="delete-btn" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
+                                    <button class="edit-btn" aria-label="블록 편집" onclick='editNestedBlock(event, ${pathStr})'>✏️</button>
+                                    <button class="delete-btn" aria-label="블록 삭제" onclick='deleteNestedBlock(event, ${pathStr})'>×</button>
                                 </div>
                             </div>
                             <div class="nested-inner-blocks">
-                                ${item.nested && item.nested.length > 0 ? renderNestedBlocks(item.nested, currentPath) : '<div class="empty-nested-hint">조건 충족시 실행할 명령</div>'}
+                                ${item.nested && item.nested.length > 0 ? renderNestedBlocks(item.nested, currentPath) : '<div class="empty-nested-hint">조건 충족 시 실행할 명령</div>'}
                             </div>
                             <div class="add-structure-buttons">
                                 <button class="add-structure-btn btn-sequence" onclick='openSequenceModal(event, ${pathStr})'>📝 순차</button>
@@ -1163,10 +1231,12 @@
                          ondragover="dragOverBlock(event, ${index})"
                          ondragleave="dragLeaveBlock(event)"
                          ondrop="dropBlock(event, ${index})">
-                        <button class="delete-btn" onclick="deleteBlock(event, ${index})">×</button>
-                        ${block.type !== 'start' && block.type !== 'end' ? `<button class="edit-btn" onclick="editBlock([${index}])">✏️</button>` : ''}
+                        <button class="move-btn move-up" aria-label="위로 이동" onclick="moveBlock(event, ${index}, -1)" ${index === 0 ? 'disabled' : ''}>▲</button>
+                        <button class="move-btn move-down" aria-label="아래로 이동" onclick="moveBlock(event, ${index}, 1)" ${index === blocks.length - 1 ? 'disabled' : ''}>▼</button>
+                        <button class="delete-btn" aria-label="블록 삭제" onclick="deleteBlock(event, ${index})">×</button>
+                        ${block.type !== 'start' && block.type !== 'end' ? `<button class="edit-btn" aria-label="블록 편집" onclick="editBlock([${index}])">✏️</button>` : ''}
                         <div style="pointer-events: none;">
-                            ${block.content}
+                            ${escapeHtml(block.content)}
                             ${block.value ? `<div style="font-size: 0.85em; margin-top: 5px;">(${block.value}회)</div>` : ''}
                         </div>
                 `;
@@ -1207,6 +1277,7 @@
 
         function endDragBlock(event) {
             event.target.classList.remove('dragging');
+            canvas.classList.remove('drag-over');
             document.querySelectorAll('.dropped-block').forEach(block => {
                 block.classList.remove('drag-over-block');
             });
@@ -1226,16 +1297,32 @@
         function dropBlock(event, targetIndex) {
             event.preventDefault();
             event.stopPropagation();
-            
+            canvas.classList.remove('drag-over');
+
             if (draggedIndex !== null && draggedIndex !== targetIndex) {
+                // 기존 블록 순서 바꾸기
                 const draggedBlock = blocks[draggedIndex];
                 blocks.splice(draggedIndex, 1);
                 const newIndex = draggedIndex < targetIndex ? targetIndex - 1 : targetIndex;
                 blocks.splice(newIndex, 0, draggedBlock);
                 renderCanvas();
+            } else if (draggedIndex === null && draggedType !== null) {
+                // 팔레트에서 끌어온 새 블록을 대상 블록 바로 아래에 삽입
+                blocks.splice(targetIndex + 1, 0, createBlock(draggedType));
+                renderCanvas();
             }
-            
+
             draggedIndex = null;
+            draggedType = null;
+        }
+
+        function moveBlock(event, index, dir) {
+            event.stopPropagation();
+            const newIndex = index + dir;
+            if (newIndex < 0 || newIndex >= blocks.length) return;
+            const moved = blocks.splice(index, 1)[0];
+            blocks.splice(newIndex, 0, moved);
+            renderCanvas();
         }
 
         function deleteBlock(event, index) {
@@ -1275,12 +1362,14 @@
         }
 
         function saveSequenceBlock() {
-            const content = document.getElementById('sequenceContent').value.trim();
-            if (content && currentNestedPath) {
+            const content = document.getElementById('sequenceContent').value.trim() || getDefaultContent('sequence');
+            if (currentNestedPath) {
                 const parent = getBlockByPath(currentNestedPath);
-                if (!parent.nested) parent.nested = [];
-                parent.nested.push({ type: 'sequence', content: content, nested: [] });
-                renderCanvas();
+                if (parent) {
+                    if (!parent.nested) parent.nested = [];
+                    parent.nested.push({ type: 'sequence', content: content, nested: [] });
+                    renderCanvas();
+                }
             }
             closeSequenceModal();
         }
@@ -1301,12 +1390,14 @@
 
         function saveLoopBlock() {
             const content = document.getElementById('loopContent').value.trim() || '반복하기';
-            const value = document.getElementById('loopValue').value;
+            const value = clampLoopCount(document.getElementById('loopValue').value);
             if (currentNestedPath) {
                 const parent = getBlockByPath(currentNestedPath);
-                if (!parent.nested) parent.nested = [];
-                parent.nested.push({ type: 'loop', content: content, value: value, nested: [] });
-                renderCanvas();
+                if (parent) {
+                    if (!parent.nested) parent.nested = [];
+                    parent.nested.push({ type: 'loop', content: content, value: value, nested: [] });
+                    renderCanvas();
+                }
             }
             closeLoopModal();
         }
@@ -1328,9 +1419,11 @@
             const content = document.getElementById('conditionContent').value.trim() || '조건 확인';
             if (currentNestedPath) {
                 const parent = getBlockByPath(currentNestedPath);
-                if (!parent.nested) parent.nested = [];
-                parent.nested.push({ type: 'condition', content: content, nested: [] });
-                renderCanvas();
+                if (parent) {
+                    if (!parent.nested) parent.nested = [];
+                    parent.nested.push({ type: 'condition', content: content, nested: [] });
+                    renderCanvas();
+                }
             }
             closeConditionModal();
         }
@@ -1343,25 +1436,26 @@
             
             let inputHTML = '';
             
+            const safeContent = escapeHtml(block.content);
             if (block.type === 'sequence') {
                 inputHTML = `
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">명령 내용:</label>
-                    <input type="text" id="blockContent" value="${block.content}" placeholder="예: 앞으로 3칸">
+                    <input type="text" id="blockContent" value="${safeContent}" placeholder="예: 앞으로 3칸">
                 `;
             } else if (block.type === 'loop') {
                 inputHTML = `
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">반복 이름:</label>
-                    <input type="text" id="blockContent" value="${block.content}" placeholder="예: 좌우 흔들기">
+                    <input type="text" id="blockContent" value="${safeContent}" placeholder="예: 좌우 흔들기">
                     <label style="display: block; margin: 10px 0 5px; font-weight: bold;">반복 횟수:</label>
-                    <input type="number" id="blockValue" value="${block.value || 3}" min="1" max="100">
+                    <input type="number" id="blockValue" value="${clampLoopCount(block.value)}" min="1" max="100">
                 `;
             } else if (block.type === 'condition') {
                 inputHTML = `
                     <label style="display: block; margin-bottom: 5px; font-weight: bold;">조건 내용:</label>
-                    <input type="text" id="blockContent" value="${block.content}" placeholder="예: 벽에 닿았다면">
+                    <input type="text" id="blockContent" value="${safeContent}" placeholder="예: 벽에 닿았다면">
                 `;
             } else {
-                inputHTML = `<input type="text" id="blockContent" value="${block.content}" readonly style="background: #f0f0f0;">`;
+                inputHTML = `<input type="text" id="blockContent" value="${safeContent}" readonly style="background: #f0f0f0;">`;
             }
             
             modalContent.innerHTML = inputHTML;
@@ -1378,10 +1472,10 @@
             const valueInput = document.getElementById('blockValue');
             
             if (contentInput && !contentInput.readOnly) {
-                block.content = contentInput.value || getDefaultContent(block.type);
+                block.content = contentInput.value.trim() || getDefaultContent(block.type);
             }
             if (valueInput) {
-                block.value = valueInput.value;
+                block.value = clampLoopCount(valueInput.value);
             }
             
             closeModal();
@@ -1412,23 +1506,23 @@
             nested.forEach(item => {
                 if (typeof item === 'string') {
                     result += `<div class="output-line" style="margin-left: ${indent * 15}px; border-left-color: #4facfe;">
-                        ${indentStr}${item}
+                        ${indentStr}${escapeHtml(item)}
                     </div>`;
                 } else if (item.type === 'sequence') {
                     result += `<div class="output-line" style="margin-left: ${indent * 15}px; border-left-color: #4facfe;">
-                        ${indentStr}${item.content}
+                        ${indentStr}${escapeHtml(item.content)}
                     </div>`;
                 } else if (item.type === 'loop') {
                     const times = parseInt(item.value) || 3;
                     result += `<div class="output-line" style="margin-left: ${indent * 15}px; border-left-color: #fa709a;">
-                        ${indentStr}🔄 ${times}번: ${item.content}
+                        ${indentStr}🔄 ${times}번: ${escapeHtml(item.content)}
                     </div>`;
                     for (let i = 1; i <= times; i++) {
                         result += executeNested(item.nested || [], indent + 1);
                     }
                 } else if (item.type === 'condition') {
                     result += `<div class="output-line" style="margin-left: ${indent * 15}px; border-left-color: #a8edea;">
-                        ${indentStr}❓ ${item.content}
+                        ${indentStr}❓ ${escapeHtml(item.content)}
                     </div>`;
                     if (item.nested && item.nested.length > 0) {
                         result += `<div class="output-line" style="margin-left: ${(indent + 1) * 15}px; border-left-color: #fed6e3;">
@@ -1454,19 +1548,19 @@
 
             blocks.forEach(block => {
                 if (block.type === 'start') {
-                    result += `<div class="output-line" style="border-left-color: #11998e;">▶️ ${block.content}</div>`;
+                    result += `<div class="output-line" style="border-left-color: #11998e;">▶️ ${escapeHtml(block.content)}</div>`;
                 } else if (block.type === 'end') {
-                    result += `<div class="output-line" style="border-left-color: #ee0979;">🏁 ${block.content}</div>`;
+                    result += `<div class="output-line" style="border-left-color: #ee0979;">🏁 ${escapeHtml(block.content)}</div>`;
                 } else if (block.type === 'sequence') {
-                    result += `<div class="output-line" style="border-left-color: #4facfe;">${block.content}</div>`;
+                    result += `<div class="output-line" style="border-left-color: #4facfe;">${escapeHtml(block.content)}</div>`;
                 } else if (block.type === 'loop') {
                     const times = parseInt(block.value) || 3;
-                    result += `<div class="output-line" style="border-left-color: #fa709a;">🔄 ${times}번: ${block.content}</div>`;
+                    result += `<div class="output-line" style="border-left-color: #fa709a;">🔄 ${times}번: ${escapeHtml(block.content)}</div>`;
                     for (let i = 1; i <= times; i++) {
                         result += executeNested(block.nested || [], 1);
                     }
                 } else if (block.type === 'condition') {
-                    result += `<div class="output-line" style="border-left-color: #a8edea;">❓ ${block.content}</div>`;
+                    result += `<div class="output-line" style="border-left-color: #a8edea;">❓ ${escapeHtml(block.content)}</div>`;
                     if (block.nested && block.nested.length > 0) {
                         result += `<div class="output-line" style="margin-left: 15px; border-left-color: #fed6e3;">→ 참이면:</div>`;
                         result += executeNested(block.nested, 2);
